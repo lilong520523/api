@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+    <title>谷歌令牌验证码生成器 | TOTP Authenticator</title>
+    <!-- 引入 otplib 用于 TOTP 核心算法 (轻量级, 完全前端计算) -->
+    <script src="https://cdn.jsdelivr.net/npm/otplib@12.0.1/otplib-browser.js"></script>
+    <!-- 引入 QRCode 库用于生成二维码 (本地生成, 不上传任何数据) -->
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background: linear-gradient(145deg, #0b1120 0%, #111827 100%);
+            font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        /* 现代卡片容器 */
+        .card {
+            max-width: 560px;
+            width: 100%;
+            background: rgba(18, 25, 40, 0.75);
+            backdrop-filter: blur(12px);
+            border-radius: 48px;
+            padding: 28px 24px 36px;
+            box-shadow: 0 25px 45px -12px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(66, 99, 235, 0.25);
+            transition: all 0.2s ease;
+        }
+
+        /* 头部 */
+        .header {
+            text-align: center;
+            margin-bottom: 28px;
+        }
+        .badge {
+            background: #2d3748;
+            display: inline-block;
+            padding: 6px 14px;
+            border-radius: 60px;
+            font-size: 12px;
+            font-weight: 500;
+            color: #a0c4ff;
+            letter-spacing: 0.3px;
+            margin-bottom: 16px;
+            backdrop-filter: blur(4px);
+            border: 0.5px solid rgba(66, 153, 225, 0.4);
+        }
+        h1 {
+            font-size: 1.9rem;
+            font-weight: 600;
+            background: linear-gradient(135deg, #FFFFFF 0%, #b9e0ff 100%);
+            background-clip: text;
+            -webkit-background-clip: text;
+            color: transparent;
+            letter-spacing: -0.3px;
+        }
+        .sub {
+            color: #8e9cb0;
+            font-size: 0.85rem;
+            margin-top: 10px;
+            font-weight: 400;
+        }
+
+        /* 验证码主区域 */
+        .code-container {
+            background: rgba(0, 0, 0, 0.45);
+            border-radius: 48px;
+            padding: 24px 20px;
+            margin: 20px 0 24px;
+            text-align: center;
+            backdrop-filter: blur(4px);
+            border: 1px solid rgba(79, 158, 255, 0.2);
+            box-shadow: inset 0 1px 2px rgba(0,0,0,0.2), 0 8px 20px rgba(0,0,0,0.2);
+        }
+        .otp-code {
+            font-family: 'Fira Mono', 'SF Mono', 'JetBrains Mono', monospace;
+            font-size: 3.6rem;
+            font-weight: 700;
+            letter-spacing: 8px;
+            color: #ffffff;
+            text-shadow: 0 0 12px rgba(66, 153, 225, 0.5);
+            background: linear-gradient(135deg, #E0F2FE, #A5F3FC);
+            background-clip: text;
+            -webkit-background-clip: text;
+            color: transparent;
+            text-shadow: none;
+            word-break: break-word;
+        }
+        /* 为了使文字更明显，改用实色加微光 */
+        .code-number {
+            font-size: 3.8rem;
+            font-weight: 700;
+            letter-spacing: 8px;
+            color: #eef2ff;
+            background: linear-gradient(145deg, #F0F9FF, #DBEAFE);
+            background-clip: text;
+            -webkit-background-clip: text;
+            color: #BBE3FF;
+            text-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        }
+        /* 倒计时条 */
+        .timer-section {
+            margin: 20px 0 12px;
+        }
+        .progress-bar-bg {
+            background: #1e2a3a;
+            border-radius: 40px;
+            height: 8px;
+            overflow: hidden;
+            box-shadow: inset 0 1px 2px #00000030;
+        }
+        .progress-fill {
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, #3b82f6, #60a5fa);
+            border-radius: 40px;
+            transition: width 0.2s linear;
+        }
+        .timer-text {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 8px;
+            font-size: 0.75rem;
+            color: #94a3b8;
+            font-weight: 500;
+        }
+        .seconds-left {
+            color: #cbd5e6;
+            font-weight: 600;
+        }
+
+        /* 输入组 */
+        .input-group {
+            margin: 20px 0 16px;
+        }
+        label {
+            display: block;
+            font-size: 0.85rem;
+            font-weight: 500;
+            margin-bottom: 8px;
+            color: #b9c7db;
+            letter-spacing: 0.3px;
+        }
+        .secret-input-wrapper {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        input {
+            flex: 1;
+            background: #0f172a;
+            border: 1px solid #2d3a5e;
+            padding: 14px 18px;
+            border-radius: 60px;
+            font-family: 'Fira Mono', monospace;
+            font-size: 0.9rem;
+            color: #f1f5f9;
+            outline: none;
+            transition: all 0.2s;
+            letter-spacing: 0.5px;
+        }
+        input:focus {
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 2px rgba(59,130,246,0.3);
+            background: #0a0f1c;
+        }
+        button {
+            background: #1e293b;
+            border: none;
+            padding: 12px 20px;
+            border-radius: 60px;
+            font-weight: 500;
+            color: #e2e8f0;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-size: 0.85rem;
+            backdrop-filter: blur(4px);
+            border: 0.5px solid #334155;
+        }
+        button.primary {
+            background: linear-gradient(105deg, #2563eb, #1e40af);
+            color: white;
+            border: none;
+            box-shadow: 0 2px 8px rgba(37,99,235,0.3);
+        }
+        button.primary:hover {
+            background: linear-gradient(105deg, #3b82f6, #1e3a8a);
+            transform: translateY(-1px);
+        }
+        button:hover {
+            background: #2d3a5a;
+        }
+        .action-buttons {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin: 16px 0 12px;
+            justify-content: center;
+        }
+        .copy-btn {
+            background: #0f212e;
+            border-color: #2c5282;
+        }
+        .checkbox-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin: 12px 0 8px;
+        }
+        .checkbox-row label {
+            margin: 0;
+            font-size: 0.8rem;
+        }
+        input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            accent-color: #3b82f6;
+        }
+        .qr-area {
+            margin-top: 20px;
+            background: #11161f;
+            border-radius: 32px;
+            padding: 16px;
+            text-align: center;
+            border: 1px dashed #2d4a7c;
+            transition: 0.2s;
+        }
+        .qr-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            flex-wrap: wrap;
+            margin-bottom: 12px;
+        }
+        .qr-title {
+            font-size: 0.8rem;
+            font-weight: 500;
+            color: #8ba3cf;
+        }
+        #qrcodeCanvas {
+            background: white;
+            padding: 10px;
+            border-radius: 24px;
+            display: inline-block;
+            margin-top: 8px;
+            max-width: 140px;
+        }
+        canvas {
+            border-radius: 16px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        }
+        .issuer-input {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+            align-items: center;
+        }
+        .issuer-input input {
+            padding: 8px 12px;
+            font-size: 0.8rem;
+            background: #0a0f1c;
+        }
+        .error-msg {
+            color: #f87171;
+            font-size: 0.75rem;
+            margin-top: 6px;
+            margin-left: 12px;
+        }
+        hr {
+            border-color: #1e2a3e;
+            margin: 16px 0;
+        }
+        footer {
+            text-align: center;
+            font-size: 0.7rem;
+            color: #4b556b;
+            margin-top: 24px;
+        }
+        @media (max-width: 480px) {
+            .card {
+                padding: 20px 18px;
+            }
+            .otp-code {
+                font-size: 2.4rem;
+                letter-spacing: 4px;
+            }
+            .code-number {
+                font-size: 2.6rem;
+                letter-spacing: 4px;
+            }
+            button {
+                padding: 10px 16px;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="card">
+    <div class="header">
+        <div class="badge">🔐 基于 TOTP 标准 | RFC 6238</div>
+        <h1>谷歌令牌验证器</h1>
+        <div class="sub">动态验证码 · 离线安全计算</div>
+    </div>
+
+    <!-- 动态验证码展示区 -->
+    <div class="code-container">
+        <div class="otp-code" id="otpDisplay">------</div>
+        <div class="timer-section">
+            <div class="progress-bar-bg">
+                <div class="progress-fill" id="progressFill" style="width: 100%;"></div>
+            </div>
+            <div class="timer-text">
+                <span>🔄 有效期限</span>
+                <span class="seconds-left" id="secondsLeft">30 秒</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- 密钥管理 -->
+    <div class="input-group">
+        <label>📇 密钥 (Base32格式) </label>
+        <div class="secret-input-wrapper">
+            <input type="text" id="secretInput" placeholder="例如: JBSWY3DPEHPK3PXP" autocomplete="off" spellcheck="false">
+            <button id="applySecretBtn" class="primary">✔ 应用</button>
+        </div>
+        <div id="secretError" class="error-msg"></div>
+    </div>
+
+    <div class="checkbox-row">
+        <input type="checkbox" id="rememberSecretCheckbox">
+        <label for="rememberSecretCheckbox">💾 记住此密钥 (浏览器本地存储)</label>
+    </div>
+
+    <div class="action-buttons">
+        <button id="copyCodeBtn" class="copy-btn">📋 复制验证码</button>
+        <button id="generateRandomSecretBtn">✨ 生成新密钥</button>
+        <button id="clearSecretBtn">🗑 清除密钥</button>
+    </div>
+
+    <!-- 账户名称 + 二维码区域 (方便添加到谷歌验证器) -->
+    <div class="qr-area" id="qrArea">
+        <div class="qr-header">
+            <span class="qr-title">📱 扫码添加至 Google Authenticator / 其他验证器</span>
+        </div>
+        <div id="qrcodeCanvas" style="display: flex; justify-content: center;"></div>
+        <div class="issuer-input">
+            <input type="text" id="accountNameInput" placeholder="账户名称 (例如: user@example.com)" value="my-2fa@totp">
+            <button id="updateQRBtn" style="padding: 8px 16px;">🔄 更新二维码</button>
+        </div>
+        <div style="font-size: 0.7rem; margin-top: 8px; color:#6c86a3;">💡 提示: 修改账户名后点「更新二维码」重新生成扫码串</div>
+    </div>
+    <footer>
+        ⚡ 所有计算均在浏览器本地完成 · 密钥永不离开设备
+    </footer>
+</div>
+
+<script>
+    // 全局变量
+    let currentSecret = '';          // 当前使用的 Base32 密钥 (大写无空格)
+    let timerInterval = null;        // 定时器句柄
+    let lastOtpValue = '';           // 用于避免重复复制/重复渲染闪烁
+
+    // 获取 DOM 元素
+    const otpDisplayEl = document.getElementById('otpDisplay');
+    const secretInput = document.getElementById('secretInput');
+    const applySecretBtn = document.getElementById('applySecretBtn');
+    const rememberCheckbox = document.getElementById('rememberSecretCheckbox');
+    const copyCodeBtn = document.getElementById('copyCodeBtn');
+    const generateRandomBtn = document.getElementById('generateRandomSecretBtn');
+    const clearSecretBtn = document.getElementById('clearSecretBtn');
+    const progressFill = document.getElementById('progressFill');
+    const secondsLeftSpan = document.getElementById('secondsLeft');
+    const secretErrorDiv = document.getElementById('secretError');
+    const accountNameInput = document.getElementById('accountNameInput');
+    const updateQRBtn = document.getElementById('updateQRBtn');
+
+    // ----- 辅助函数：格式化密钥 (去除空格、连字符，转大写) -----
+    function normalizeSecret(raw) {
+        if (!raw) return '';
+        let cleaned = raw.toUpperCase().replace(/\s+/g, '').replace(/-/g, '');
+        // 只保留 Base32 字符集 A-Z 2-7 (简单过滤非字母数字)
+        cleaned = cleaned.replace(/[^A-Z2-7]/g, '');
+        return cleaned;
+    }
+
+    // ----- 验证密钥是否合法 (尝试生成一次验证码) -----
+    function isSecretValid(secret) {
+        if (!secret || secret.length < 6) return false;
+        try {
+            // 使用 otplib authenticator 生成测试码 (不关心值)
+            const testToken = OTPLib.authenticator.generate(secret);
+            return testToken && testToken.length === 6;
+        } catch (e) {
+            console.warn('Invalid secret:', e);
+            return false;
+        }
+    }
+
+    // ----- 根据当前密钥和当前时间获取 TOTP 验证码 (6位) -----
+    function getCurrentOTP(secret) {
+        if (!secret) return null;
+        try {
+            // 确保使用标准配置: 30秒步长, 6位长度, SHA1 (Google Authenticator 默认)
+            // otplib authenticator 默认完全兼容 Google 2FA
+            const token = OTPLib.authenticator.generate(secret);
+            return token;
+        } catch (err) {
+            console.error('OTP生成失败:', err);
+            return null;
+        }
+    }
+
+    // ----- 获取当前剩余秒数 (基于30秒周期) -----
+    function getRemainingSeconds() {
+        const epoch = Math.floor(Date.now() / 1000);
+        const period = 30;
+        const elapsed = epoch % period;
+        return period - elapsed;
+    }
+
+    // ----- 更新 UI: 验证码 + 进度条 + 倒计时文字 -----
+    function updateUI() {
+        if (!currentSecret || !isSecretValid(currentSecret)) {
+            otpDisplayEl.innerHTML = '⚠️ 无效密钥';
+            otpDisplayEl.style.opacity = '0.8';
+            progressFill.style.width = '0%';
+            secondsLeftSpan.innerText = '-- 秒';
+            return;
+        }
+
+        const otp = getCurrentOTP(currentSecret);
+        if (otp && otp.length === 6) {
+            otpDisplayEl.innerHTML = otp;
+            otpDisplayEl.style.opacity = '1';
+            lastOtpValue = otp;
+        } else {
+            otpDisplayEl.innerHTML = '❌ 错误';
+            return;
+        }
+
+        // 更新倒计时
+        const remaining = getRemainingSeconds();
+        const percent = (remaining / 30) * 100;
+        progressFill.style.width = `${percent}%`;
+        secondsLeftSpan.innerText = `${remaining} 秒`;
+        
+        // 当剩余时间剩下0-1秒时快速刷新，视觉上更准确
+        if (remaining <= 1) {
+            // 强制重新计算一次码，确保边界过渡
+            setTimeout(() => {
+                if (currentSecret && isSecretValid(currentSecret)) {
+                    const newOtp = getCurrentOTP(currentSecret);
+                    if (newOtp) otpDisplayEl.innerHTML = newOtp;
+                }
+            }, 50);
+        }
+    }
+
+    // ----- 每秒刷新定时器 (UI实时更新) -----
+    function startTimer() {
+        if (timerInterval) clearInterval(timerInterval);
+        timerInterval = setInterval(() => {
+            updateUI();
+        }, 250); // 250ms 刷新进度平滑，验证码变化立即感知
+    }
+
+    // ----- 保存密钥到 localStorage (如果勾选了记住) -----
+    function persistSecret(secret) {
+        if (rememberCheckbox.checked && secret) {
+            localStorage.setItem('totp_secret', secret);
+        } else if (!rememberCheckbox.checked) {
+            localStorage.removeItem('totp_secret');
+        }
+    }
+
+    // ----- 从 localStorage 加载记忆密钥 -----
+    function loadStoredSecret() {
+        const stored = localStorage.getItem('totp_secret');
+        if (stored) {
+            secretInput.value = stored;
+            rememberCheckbox.checked = true;
+            applyNewSecret(stored);
+        } else {
+            // 可选预置测试密钥 (仅演示，不自动填充，但可以给一个示例按钮效果，无密钥留空)
+            // 留空让用户操作
+        }
+    }
+
+    // ----- 核心: 应用新密钥 (校验 + 更新全局 + 存储 + 刷新二维码) -----
+    function applyNewSecret(rawSecret) {
+        let normalized = normalizeSecret(rawSecret);
+        if (!normalized) {
+            secretErrorDiv.innerText = '❌ 密钥不能为空';
+            otpDisplayEl.innerHTML = '------';
+            currentSecret = '';
+            persistSecret('');
+            updateQRCodeForCurrent();  // 清空二维码区域
+            updateUI();
+            return false;
+        }
+        
+        // 验证有效性
+        if (!isSecretValid(normalized)) {
+            secretErrorDiv.innerText = '⚠️ 无效 Base32 密钥，请检查格式 (字母A-Z, 数字2-7)';
+            otpDisplayEl.innerHTML = '⚠️ 无效';
+            currentSecret = '';
+            persistSecret('');
+            updateQRCodeForCurrent();
+            updateUI();
+            return false;
+        }
+        
+        secretErrorDiv.innerText = '';
+        currentSecret = normalized;
+        secretInput.value = normalized;   // 回显格式化后的大写密钥
+        persistSecret(normalized);
+        updateUI();
+        updateQRCodeForCurrent();          // 刷新二维码 (otpauth URL)
+        return true;
+    }
+
+    // ----- 生成随机 Base32 密钥 (符合 RFC 4648, 长度 16 字符或更长, 强度足够) -----
+    function generateRandomBase32() {
+        // 生成 20 字节随机数 (160位, 标准推荐)
+        const randomBytes = new Uint8Array(20);
+        crypto.getRandomValues(randomBytes);
+        // Base32 编码表
+        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+        let result = '';
+        let bits = 0;
+        let value = 0;
+        for (let i = 0; i < randomBytes.length; i++) {
+            value = (value << 8) | randomBytes[i];
+            bits += 8;
+            while (bits >= 5) {
+                result += alphabet[(value >>> (bits - 5)) & 31];
+                bits -= 5;
+            }
+        }
+        if (bits > 0) {
+            result += alphabet[(value << (5 - bits)) & 31];
+        }
+        // 保证长度通常为 32 字符 (20字节 -> 32 base32字符)
+        // 增加可读性每4个一组加短横线? 但为了谷歌验证器兼容，不加分隔符也可以，用户可自行加。直接返回无分隔大写
+        return result.toUpperCase();
+    }
+
+    // ----- 生成新的随机密钥并自动应用 -----
+    function handleGenerateNewSecret() {
+        const newSecret = generateRandomBase32();
+        secretInput.value = newSecret;
+        // 自动应用新密钥
+        if (applyNewSecret(newSecret)) {
+            // 可选提示
+            secretErrorDiv.innerText = '✨ 新密钥已生成！建议扫码添加到验证器App';
+            setTimeout(() => {
+                if (secretErrorDiv.innerText === '✨ 新密钥已生成！建议扫码添加到验证器App') 
+                    secretErrorDiv.innerText = '';
+            }, 2500);
+        }
+    }
+
+    // ----- 生成 otpauth URL (用于二维码) -----
+    function buildOtpAuthUrl(secret, accountName) {
+        if (!secret || !isSecretValid(secret)) return null;
+        const issuer = encodeURIComponent('TOTP Generator');
+        const account = accountName ? encodeURIComponent(accountName) : encodeURIComponent('my-2fa');
+        // 标准 otpauth 格式
+        return `otpauth://totp/${account}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`;
+    }
+
+    // ----- 更新二维码 (使用 qrcode 库绘制到 canvas) -----
+    async function updateQRCodeForCurrent() {
+        const qrContainer = document.getElementById('qrcodeCanvas');
+        qrContainer.innerHTML = ''; // 清空
+        if (!currentSecret || !isSecretValid(currentSecret)) {
+            // 显示占位符
+            const placeholder = document.createElement('div');
+            placeholder.innerText = '🔒 输入有效密钥后显示二维码';
+            placeholder.style.fontSize = '0.75rem';
+            placeholder.style.color = '#5f7f9e';
+            placeholder.style.padding = '20px';
+            qrContainer.appendChild(placeholder);
+            return;
+        }
+        
+        let accountName = accountNameInput.value.trim();
+        if (!accountName) accountName = 'my-2fa';
+        const otpUrl = buildOtpAuthUrl(currentSecret, accountName);
+        if (!otpUrl) {
+            qrContainer.innerHTML = '<div style="padding:20px">⚠️ 无法生成二维码</div>';
+            return;
+        }
+        
+        try {
+            // 使用 qrcode 库绘制到 canvas
+            const canvas = document.createElement('canvas');
+            canvas.id = 'qrCanvasDynamic';
+            canvas.style.width = '140px';
+            canvas.style.height = '140px';
+            canvas.style.margin = '0 auto';
+            await QRCode.toCanvas(canvas, otpUrl, {
+                width: 140,
+                margin: 2,
+                color: {
+                    dark: '#000000',
+                    light: '#ffffff'
+                }
+            });
+            qrContainer.innerHTML = '';
+            qrContainer.appendChild(canvas);
+        } catch (err) {
+            console.error('QR生成错误', err);
+            qrContainer.innerHTML = '<div style="padding:20px">❌ 二维码生成失败</div>';
+        }
+    }
+
+    // ----- 手动更新二维码 (根据账户名重新生成)-----
+    function handleUpdateQR() {
+        if (!currentSecret || !isSecretValid(currentSecret)) {
+            secretErrorDiv.innerText = '⚠️ 请先设置有效的密钥再更新二维码';
+            setTimeout(() => {
+                if(secretErrorDiv.innerText === '⚠️ 请先设置有效的密钥再更新二维码') secretErrorDiv.innerText = '';
+            }, 1800);
+            return;
+        }
+        updateQRCodeForCurrent();
+        // 轻提示效果
+        const msg = document.createElement('div');
+        msg.innerText = '♻️ 二维码已更新';
+        msg.style.position = 'fixed';
+        msg.style.bottom = '20px';
+        msg.style.left = '50%';
+        msg.style.transform = 'translateX(-50%)';
+        msg.style.backgroundColor = '#1e293b';
+        msg.style.padding = '6px 16px';
+        msg.style.borderRadius = '60px';
+        msg.style.fontSize = '12px';
+        msg.style.zIndex = '999';
+        msg.style.color = '#bbf0ff';
+        document.body.appendChild(msg);
+        setTimeout(() => msg.remove(), 1500);
+    }
+
+    // ----- 复制验证码到剪贴板 -----
+    async function copyCodeToClipboard() {
+        if (!currentSecret || !isSecretValid(currentSecret)) {
+            secretErrorDiv.innerText = '❌ 无有效验证码，请先输入正确密钥';
+            setTimeout(() => {
+                if (secretErrorDiv.innerText === '❌ 无有效验证码，请先输入正确密钥') secretErrorDiv.innerText = '';
+            }, 1500);
+            return;
+        }
+        const otpCode = getCurrentOTP(currentSecret);
+        if (!otpCode) {
+            secretErrorDiv.innerText = '无法获取验证码';
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(otpCode);
+            // 临时反馈
+            const originalText = copyCodeBtn.innerText;
+            copyCodeBtn.innerText = '✅ 已复制!';
+            setTimeout(() => {
+                copyCodeBtn.innerText = originalText;
+            }, 1200);
+        } catch (err) {
+            alert('手动复制: ' + otpCode);
+        }
+    }
+
+    // ----- 清除当前密钥和存储 -----
+    function handleClearSecret() {
+        currentSecret = '';
+        secretInput.value = '';
+        rememberCheckbox.checked = false;
+        localStorage.removeItem('totp_secret');
+        otpDisplayEl.innerHTML = '------';
+        secretErrorDiv.innerText = '密钥已清除';
+        updateUI();
+        updateQRCodeForCurrent();
+        setTimeout(() => {
+            if (secretErrorDiv.innerText === '密钥已清除') secretErrorDiv.innerText = '';
+        }, 1500);
+    }
+
+    // ----- 事件绑定 -----
+    function bindEvents() {
+        applySecretBtn.addEventListener('click', () => {
+            const rawSecret = secretInput.value.trim();
+            applyNewSecret(rawSecret);
+        });
+        
+        generateRandomBtn.addEventListener('click', handleGenerateNewSecret);
+        clearSecretBtn.addEventListener('click', handleClearSecret);
+        copyCodeBtn.addEventListener('click', copyCodeToClipboard);
+        updateQRBtn.addEventListener('click', handleUpdateQR);
+        
+        // 当记住密钥勾选状态改变时, 同步存储/删除
+        rememberCheckbox.addEventListener('change', () => {
+            if (rememberCheckbox.checked && currentSecret && isSecretValid(currentSecret)) {
+                localStorage.setItem('totp_secret', currentSecret);
+            } else if (!rememberCheckbox.checked) {
+                localStorage.removeItem('totp_secret');
+            } else if (rememberCheckbox.checked && !currentSecret) {
+                // 无当前密钥时，不存储空值
+                localStorage.removeItem('totp_secret');
+            }
+        });
+        
+        // 账户名修改后实时更新二维码建议手动点更新，但是为了体验，失焦也可以更新但避免频繁，通过按钮手动可控
+        // 同时用户按回车更新二维码
+        accountNameInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                handleUpdateQR();
+            }
+        });
+        
+        // 密钥输入框支持回车应用
+        secretInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                applyNewSecret(secretInput.value.trim());
+            }
+        });
+    }
+
+    // ----- 初始化 从存储加载，启动定时器 -----
+    function init() {
+        bindEvents();
+        loadStoredSecret();  // 尝试加载已有密钥
+        if (!currentSecret) {
+            // 没有有效密钥则显示占位，但为了演示不自动填充测试密钥，用户可点随机生成
+            otpDisplayEl.innerHTML = '⚙️ 输入密钥';
+        } else {
+            applyNewSecret(currentSecret); // 确保二维码更新
+        }
+        startTimer();
+        // 额外保证每分钟更新一次二维码以防账户名变化，但不必要，手动触发更新即可
+    }
+    
+    init();
+</script>
+</body>
+</html>
